@@ -24,6 +24,7 @@ import {
   AudioReactiveSettings,
   BackgroundSettings,
   BlendModeType,
+  CameraFacingMode,
   CornerPins,
   DEFAULT_AUTOMATION,
   DEFAULT_COLOR_GRADE,
@@ -53,6 +54,8 @@ interface InspectorPanelProps {
   editKeystonePins: boolean;
   cameraActive: boolean;
   cameraError: string | null;
+  cameraFacingMode?: CameraFacingMode;
+  onChangeCameraFacingMode?: (mode: CameraFacingMode) => void;
   enableMaskMode: boolean;
   onOpenSelectVisual: () => void;
   onSelectShape: (id: string) => void;
@@ -65,7 +68,7 @@ interface InspectorPanelProps {
   onResetKeystone: () => void;
   onToggleEditKeystonePins: () => void;
   onUpdateBackground: (patch: Partial<BackgroundSettings>) => void;
-  onStartCamera: () => void;
+  onStartCamera: (overrideFacing?: CameraFacingMode) => void;
   onStopCamera: () => void;
   onFreezeCamera: () => void;
   onResumeCamera: () => void;
@@ -131,6 +134,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   editKeystonePins,
   cameraActive,
   cameraError,
+  cameraFacingMode = 'environment',
+  onChangeCameraFacingMode,
   enableMaskMode,
   onOpenSelectVisual,
   onSelectShape,
@@ -1719,11 +1724,41 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 {background.editorOnlyVisible ? 'Visible in Editor Only' : 'Hidden (Pure #000000)'}
               </button>
 
+              {onChangeCameraFacingMode && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#161424] px-2.5 py-1.5">
+                  <span className="text-[11px] font-medium text-[#d5d0eb]">Camera Lens</span>
+                  <div className="flex rounded-md border border-white/10 bg-[#242136] p-0.5 text-[10px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => onChangeCameraFacingMode('environment')}
+                      className={`rounded px-2.5 py-0.5 transition-colors ${
+                        cameraFacingMode === 'environment'
+                          ? 'bg-[#34D399] text-[#11101b]'
+                          : 'text-[#9E99B8] hover:text-white'
+                      }`}
+                    >
+                      Rear
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onChangeCameraFacingMode('user')}
+                      className={`rounded px-2.5 py-0.5 transition-colors ${
+                        cameraFacingMode === 'user'
+                          ? 'bg-[#34D399] text-[#11101b]'
+                          : 'text-[#9E99B8] hover:text-white'
+                      }`}
+                    >
+                      Front
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-2">
                 {!cameraActive ? (
                   <button
                     type="button"
-                    onClick={onStartCamera}
+                    onClick={() => onStartCamera(cameraFacingMode)}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-white/10 bg-[#161424] px-2.5 py-2 text-xs font-medium text-[#F1EFFA] hover:border-[#34D399]/50"
                   >
                     <Camera className="h-3.5 w-3.5 text-[#34D399]" />

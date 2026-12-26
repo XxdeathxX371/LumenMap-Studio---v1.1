@@ -753,6 +753,26 @@ export async function searchOnlineProjectorMediaSources(
     };
   }
 
+  try {
+    const openverseItems = await searchOpenverseProjectorMedia(searchText, signal);
+    if (openverseItems.length > 0) {
+      return {
+        items: openverseItems,
+        message: sourceUrl ? `Loaded media for "${searchText}" from Openverse fallback` : undefined,
+      };
+    }
+  } catch {}
+
+  try {
+    const wallhavenItems = await searchWallhavenProjectorWallpapers(searchText, signal);
+    if (wallhavenItems.length > 0) {
+      return {
+        items: wallhavenItems,
+        message: sourceUrl ? `Loaded wallpapers for "${searchText}" from Wallhaven fallback` : undefined,
+      };
+    }
+  } catch {}
+
   return {
     items: [],
     message: sourceUrl

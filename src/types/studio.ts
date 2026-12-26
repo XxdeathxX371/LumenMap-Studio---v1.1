@@ -498,6 +498,8 @@ export interface KeystoneSettings {
   testPattern?: TestPatternMode;
 }
 
+export type CameraFacingMode = 'environment' | 'user';
+
 export interface BackgroundSettings {
   source: BackgroundSourceType;
   editorOnlyVisible: boolean;
@@ -511,6 +513,7 @@ export interface BackgroundSettings {
   photoDataUrl?: string;
   frozenFrameDataUrl?: string;
   isCameraFrozen: boolean;
+  cameraFacingMode?: CameraFacingMode;
 }
 
 export interface ProjectData {

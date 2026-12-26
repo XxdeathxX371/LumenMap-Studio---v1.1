@@ -66,6 +66,7 @@ interface ProjectionStageProps {
   isPresenting: boolean;
   editKeystonePins: boolean;
   liveVideoStream: MediaStream | null;
+  cameraStream?: MediaStream | null;
   audioLevelsRef: React.RefObject<AudioLevels>;
   audioSettings: AudioReactiveSettings;
   playlistSettings: ShowPlaylistSettings;
@@ -381,6 +382,7 @@ interface ShapeRecord {
   videoEl?: HTMLVideoElement;
   videoAutoplayFallbackMuted?: boolean;
   usingLiveStream?: boolean;
+  liveStreamRef?: MediaStream | null;
   textSig?: string;
   loadToken?: number;
   depthToken?: number;
@@ -415,6 +417,7 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
   isPresenting,
   editKeystonePins,
   liveVideoStream,
+  cameraStream = null,
   audioLevelsRef,
   audioSettings,
   playlistSettings,
@@ -448,6 +451,8 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
     splitPlacement ?? (splitLayout === 'vertical' ? 'top' : 'right');
   const mountRef = useRef<HTMLDivElement | null>(null);
   const overlayRef = useRef<HTMLDivElement | null>(null);
+  const liveVideoHostRef = useRef<HTMLDivElement | null>(null);
+  const bgVideoLocalRef = useRef<HTMLVideoElement | null>(null);
   const meshHistoryRecordedRef = useRef(false);
   const [containerSize, setContainerSize] = useState({ w: 800, h: 600 });
   const [contextLost, setContextLost] = useState(false);
@@ -967,7 +972,11 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
         rec.videoEl.srcObject = null;
         rec.videoEl.removeAttribute('src');
         rec.videoEl.load();
+        if (rec.videoEl.parentNode) {
+          rec.videoEl.parentNode.removeChild(rec.videoEl);
+        }
       }
+      rec.liveStreamRef = null;
     };
 
     const createShapeRecord = (shape: MappedShape): ShapeRecord => {
@@ -1383,21 +1392,41 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
           }
           rec.material.uniforms.uUseMediaTex.value = 1.0;
         } else if (shape.visualSource === 'live_video' && propsRef.current.liveVideoStream) {
-          if (!rec.usingLiveStream) {
+          const incomingStream = propsRef.current.liveVideoStream;
+          if (!rec.usingLiveStream || rec.liveStreamRef !== incomingStream) {
             rec.mediaUrl = undefined;
             rec.sketchUrl = undefined;
             rec.sketchAnimKey = undefined;
             rec.usingLiveStream = true;
+            rec.liveStreamRef = incomingStream;
             rec.videoUrl = undefined;
             rec.videoAutoplayFallbackMuted = false;
             rec.loadToken = (rec.loadToken ?? 0) + 1;
             if (!rec.videoEl) {
-              rec.videoEl = document.createElement('video');
-              rec.videoEl.playsInline = true;
-              rec.videoEl.muted = true;
+              const v = document.createElement('video');
+              v.playsInline = true;
+              v.muted = true;
+              v.defaultMuted = true;
+              v.autoplay = true;
+              v.setAttribute('playsinline', '');
+              v.setAttribute('webkit-playsinline', '');
+              v.setAttribute('muted', '');
+              v.setAttribute('autoplay', '');
+              v.style.width = '1px';
+              v.style.height = '1px';
+              v.style.opacity = '0.001';
+              v.style.pointerEvents = 'none';
+              if (liveVideoHostRef.current) {
+                liveVideoHostRef.current.appendChild(v);
+              }
+              rec.videoEl = v;
+            } else if (!rec.videoEl.parentNode && liveVideoHostRef.current) {
+              liveVideoHostRef.current.appendChild(rec.videoEl);
             }
-            rec.videoEl.src = '';
-            rec.videoEl.srcObject = propsRef.current.liveVideoStream;
+            rec.videoEl.removeAttribute('src');
+            rec.videoEl.srcObject = incomingStream;
+            rec.videoEl.muted = true;
+            rec.videoEl.playsInline = true;
             rec.videoEl.play().catch(() => {});
             const lTex = new THREE.VideoTexture(rec.videoEl);
             lTex.colorSpace = THREE.SRGBColorSpace;
@@ -1406,13 +1435,32 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
             lTex.generateMipmaps = false;
             lTex.wrapS = THREE.ClampToEdgeWrapping;
             lTex.wrapT = THREE.ClampToEdgeWrapping;
-            rec.textures.push(lTex);
+            lTex.format = THREE.RGBAFormat;
+            rec.textures.forEach((t) => {
+              try {
+                t.dispose();
+              } catch {
+                // ignore
+              }
+            });
+            rec.textures = [lTex];
             rec.material.uniforms.uMediaTex.value = lTex;
+          }
+          if (rec.videoEl && rec.videoEl.paused) {
+            rec.videoEl.play().catch(() => {});
+          }
+          if (rec.videoEl && rec.videoEl.videoWidth > 0 && rec.videoEl.videoHeight > 0) {
+            rec.mediaAspect = rec.videoEl.videoWidth / rec.videoEl.videoHeight;
+            const curTex = rec.material.uniforms.uMediaTex.value as THREE.VideoTexture | undefined;
+            if (curTex && rec.videoEl.readyState >= 2) {
+              curTex.needsUpdate = true;
+            }
           }
           rec.material.uniforms.uUseMediaTex.value = 1.0;
         } else if (shape.type === 'png' && !shape.mediaDataUrl && shape.visualSource !== 'shader' && shape.visualSource !== 'solid') {
           rec.material.uniforms.uUseMediaTex.value = 1.0;
           rec.usingLiveStream = false;
+          rec.liveStreamRef = null;
         } else if (shape.type !== 'text') {
           rec.mediaUrl = undefined;
           rec.videoUrl = undefined;
@@ -1421,6 +1469,7 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
           rec.videoAutoplayFallbackMuted = false;
           rec.material.uniforms.uUseMediaTex.value = 0.0;
           rec.usingLiveStream = false;
+          rec.liveStreamRef = null;
         }
 
         if (rec.videoEl && shape.visualSource !== 'video' && shape.visualSource !== 'live_video') {
@@ -2431,6 +2480,46 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
           ? background.frozenFrameDataUrl
           : undefined;
 
+  // Keep Mapping Background <video> reliably bound & playing across Android Chrome / WebView / remounts
+  useEffect(() => {
+    if (isPresenting || outputViewMode === 'projector') return;
+    const el = bgVideoLocalRef.current;
+    if (!el) return;
+    videoElementRef.current = el;
+
+    if (!cameraStream || background.source !== 'camera') {
+      if (el.srcObject) {
+        el.srcObject = null;
+      }
+      return;
+    }
+
+    el.muted = true;
+    el.defaultMuted = true;
+    el.playsInline = true;
+    el.autoplay = true;
+    el.setAttribute('playsinline', '');
+    el.setAttribute('webkit-playsinline', '');
+    el.setAttribute('muted', '');
+    el.setAttribute('autoplay', '');
+
+    if (el.srcObject !== cameraStream) {
+      el.removeAttribute('src');
+      el.srcObject = cameraStream;
+    }
+
+    const tryPlay = () => {
+      el.play().catch(() => {});
+    };
+    tryPlay();
+    el.addEventListener('loadedmetadata', tryPlay);
+    el.addEventListener('canplay', tryPlay);
+    return () => {
+      el.removeEventListener('loadedmetadata', tryPlay);
+      el.removeEventListener('canplay', tryPlay);
+    };
+  }, [background.isCameraFrozen, background.source, cameraStream, isPresenting, outputViewMode, showEditorBg, videoElementRef]);
+
   const showKeystoneOverlay =
     !isPresenting &&
     editKeystonePins &&
@@ -2589,18 +2678,25 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
       >
         {showEditorBg && (
           <div
-            className="pointer-events-none absolute inset-0 overflow-hidden bg-black"
+            className={`pointer-events-none absolute inset-0 overflow-hidden ${
+              background.source === 'camera' ? 'bg-transparent' : 'bg-black'
+            }`}
             style={{ opacity: background.opacity }}
           >
-            {background.source === 'camera' && !background.isCameraFrozen && (
+            {background.source === 'camera' && (
               <video
-                ref={videoElementRef}
+                ref={(node) => {
+                  bgVideoLocalRef.current = node;
+                  if (node) {
+                    videoElementRef.current = node;
+                  }
+                }}
                 autoPlay
                 playsInline
                 muted
                 className={`h-full w-full ${
-                  background.fitMode === 'contain' ? 'object-contain' : 'object-cover'
-                }`}
+                  background.isCameraFrozen ? 'opacity-0' : 'opacity-100'
+                } ${background.fitMode === 'contain' ? 'object-contain' : 'object-cover'}`}
                 style={{
                   transform: `translate(${(background.panX ?? 0) * 100}%, ${(background.panY ?? 0) * 100}%) scale(${(background.flipX ? -1 : 1) * (background.zoom ?? 1)}, ${(background.flipY ? -1 : 1) * (background.zoom ?? 1)})`,
                 }}
@@ -2618,10 +2714,6 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
                   transform: `translate(${(background.panX ?? 0) * 100}%, ${(background.panY ?? 0) * 100}%) scale(${(background.flipX ? -1 : 1) * (background.zoom ?? 1)}, ${(background.flipY ? -1 : 1) * (background.zoom ?? 1)})`,
                 }}
               />
-            )}
-            {/* Hidden video handle when frozen so resume works cleanly */}
-            {background.source === 'camera' && background.isCameraFrozen && (
-              <video ref={videoElementRef} autoPlay playsInline muted className="hidden" />
             )}
           </div>
         )}
@@ -2644,9 +2736,25 @@ export const ProjectionStage: React.FC<ProjectionStageProps> = ({
           )}
       </div>
 
-      {/* Keep video ref alive even if background temporarily hidden */}
-      {!showEditorBg && (
-        <video ref={videoElementRef} autoPlay playsInline muted className="hidden" />
+      {/* Tiny rendered host for Live Video Input elements so Android Chrome decodes frames for WebGL */}
+      <div
+        ref={liveVideoHostRef}
+        aria-hidden="true"
+        className="pointer-events-none fixed left-0 top-0 z-0 h-px w-px overflow-hidden opacity-[0.001]"
+      />
+
+      {/* Keep background video ref mounted smoothly even when temporarily hidden */}
+      {!showEditorBg && !isPresenting && outputViewMode !== 'projector' && (
+        <video
+          ref={(node) => {
+            bgVideoLocalRef.current = node;
+            if (node) videoElementRef.current = node;
+          }}
+          autoPlay
+          playsInline
+          muted
+          className="pointer-events-none fixed left-0 top-0 h-px w-px opacity-[0.001]"
+        />
       )}
 
       {/* Precision crosshair overlay while dragging pins */}

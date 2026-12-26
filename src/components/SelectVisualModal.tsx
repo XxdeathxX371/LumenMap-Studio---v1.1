@@ -106,8 +106,10 @@ interface SelectVisualModalProps {
   onImportVideo: (objectUrl: string, fileName: string, file?: File) => void;
   onApplySketch: (dataUrl: string) => void;
   onOpenSketchAnimation?: () => void;
-  onToggleLiveVideoInput: () => void;
+  onToggleLiveVideoInput: (overrideFacing?: 'environment' | 'user') => void;
   liveVideoActive: boolean;
+  cameraFacingMode?: 'environment' | 'user';
+  onChangeCameraFacingMode?: (mode: 'environment' | 'user') => void;
   audioActive?: boolean;
   onStartMic?: () => void;
   onStartAudioFile?: (file: File) => void;
@@ -128,6 +130,8 @@ export const SelectVisualModal: React.FC<SelectVisualModalProps> = ({
   onOpenSketchAnimation,
   onToggleLiveVideoInput,
   liveVideoActive,
+  cameraFacingMode = 'environment',
+  onChangeCameraFacingMode,
   audioActive = false,
   onStartMic,
   onStartAudioFile,
@@ -2185,23 +2189,59 @@ export const SelectVisualModal: React.FC<SelectVisualModalProps> = ({
               <span className="text-sm font-medium text-white">Import image</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                onToggleLiveVideoInput();
-                onClose();
-              }}
-              className={`flex min-h-[100px] flex-col items-center justify-center gap-2.5 rounded-2xl border p-4 text-center transition-colors ${
+            <div
+              className={`flex min-h-[100px] flex-col items-center justify-center gap-2 rounded-2xl border p-3 text-center transition-colors ${
                 liveVideoActive
                   ? 'border-[#34D399] bg-[#34D399]/10'
                   : 'border-[#34D399]/35 bg-[#242136] hover:border-[#34D399]/80'
               }`}
             >
-              <Camera className="h-5 w-5 text-[#34D399]" />
-              <span className="text-sm font-medium text-white">
-                {liveVideoActive ? 'Stop Live Input' : 'Live Video Input'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleLiveVideoInput(cameraFacingMode);
+                  onClose();
+                }}
+                className="flex w-full flex-col items-center justify-center gap-1.5"
+              >
+                <Camera className="h-5 w-5 text-[#34D399]" />
+                <span className="text-sm font-medium text-white">
+                  {liveVideoActive ? 'Stop Live Input' : 'Live Video Input'}
+                </span>
+              </button>
+              {onChangeCameraFacingMode && (
+                <div className="flex rounded-lg border border-white/10 bg-[#161424] p-0.5 text-[10px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChangeCameraFacingMode('environment');
+                    }}
+                    className={`rounded px-2.5 py-0.5 transition-colors ${
+                      cameraFacingMode === 'environment'
+                        ? 'bg-[#34D399] text-[#11101b]'
+                        : 'text-[#9E99B8] hover:text-white'
+                    }`}
+                  >
+                    Rear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onChangeCameraFacingMode('user');
+                    }}
+                    className={`rounded px-2.5 py-0.5 transition-colors ${
+                      cameraFacingMode === 'user'
+                        ? 'bg-[#34D399] text-[#11101b]'
+                        : 'text-[#9E99B8] hover:text-white'
+                    }`}
+                  >
+                    Front
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Inline Solid Color Picker */}

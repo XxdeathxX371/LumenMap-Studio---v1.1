@@ -3,6 +3,7 @@ import { Columns2, Image as ImageIcon, Minimize2, Monitor, X } from 'lucide-reac
 import {
   AudioReactiveSettings,
   BackgroundSettings,
+  CameraFacingMode,
   CornerPins,
   DEFAULT_COLOR_GRADE,
   DEFAULT_STUDIO_SETTINGS,
@@ -599,11 +600,17 @@ export default function App() {
   // Mapping Background Camera state
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const [cameraStream, setCameraStream] = useState<MediaStream | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraFacingMode, setCameraFacingMode] = useState<CameraFacingMode>('environment');
 
   // Live Video Input stream (played inside mapped shapes!)
   const [liveVideoStream, setLiveVideoStream] = useState<MediaStream | null>(null);
+  const liveVideoStreamRef = useRef<MediaStream | null>(null);
+  useEffect(() => {
+    liveVideoStreamRef.current = liveVideoStream;
+  }, [liveVideoStream]);
 
   // Audio-Reactive Beat Sync
   const audio = useAudioReactive();
@@ -929,6 +936,7 @@ export default function App() {
     if (!Capacitor.isNativePlatform()) return;
     void StatusBar.setStyle({ style: StatusBarStyle.Dark }).catch(() => {});
     void StatusBar.setBackgroundColor({ color: '#161424' }).catch(() => {});
+    void StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
     void CapSplashScreen.hide({ fadeOutDuration: 250 }).catch(() => {});
   }, []);
 
@@ -2956,21 +2964,85 @@ export default function App() {
     [activeSceneId, ensureTargetShape, handleUpdateShape, project.shapes, scenes, showToast],
   );
 
-  const handleToggleLiveVideoInput = useCallback(async () => {
-    if (liveVideoStream) {
-      liveVideoStream.getTracks().forEach((t) => t.stop());
-      setLiveVideoStream(null);
-      showToast('Stopped live video input');
-      return;
-    }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraPermissionError('Camera capture is unavailable on this device or browser.');
-      showToast('Camera/capture device unavailable');
-      return;
-    }
-    setCameraPermissionError(null);
+  const openCameraStream = useCallback(async (facing: CameraFacingMode): Promise<MediaStream> => {
+    const baseVideo: MediaTrackConstraints = {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+    };
+    // 1. Standard ideal facingMode request (works smoothly on most phones & laptops)
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      return await navigator.mediaDevices.getUserMedia({
+        video: { ...baseVideo, facingMode: { ideal: facing } },
+        audio: false,
+      });
+    } catch {
+      // continue to device-label fallback
+    }
+    // 2. Match explicit videoinput device by label if multiple cameras exist
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter((d) => d.kind === 'videoinput');
+      const pattern = facing === 'environment' ? /back|rear|environment|world|wide/i : /front|user|selfie|facetime/i;
+      const matched = cams.find((c) => pattern.test(c.label));
+      if (matched?.deviceId) {
+        return await navigator.mediaDevices.getUserMedia({
+          video: { ...baseVideo, deviceId: { exact: matched.deviceId } },
+          audio: false,
+        });
+      }
+    } catch {
+      // continue to plain fallback
+    }
+    // 3. Minimal facingMode / generic video fallback
+    try {
+      return await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: facing },
+        audio: false,
+      });
+    } catch {
+      return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
+  }, []);
+
+  const handleToggleLiveVideoInput = useCallback(
+    async (overrideFacing?: CameraFacingMode, forceRestart = false) => {
+      const targetFacing = overrideFacing ?? cameraFacingMode;
+      if (liveVideoStream && !forceRestart) {
+        if (streamRef.current !== liveVideoStream) {
+          liveVideoStream.getTracks().forEach((t) => t.stop());
+        }
+        setLiveVideoStream(null);
+        showToast('Stopped live video input');
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraPermissionError('Camera capture is unavailable on this device or browser.');
+        showToast('Camera/capture device unavailable');
+        return;
+      }
+      setCameraPermissionError(null);
+      if (overrideFacing) {
+        setCameraFacingMode(overrideFacing);
+      }
+      const prevStream = liveVideoStream;
+      if (prevStream && streamRef.current !== prevStream) {
+        prevStream.getTracks().forEach((t) => t.stop());
+      }
+      let stream: MediaStream;
+      try {
+        stream = await openCameraStream(targetFacing);
+      } catch {
+        // Android hardware may lock camera when Mapping Background is already streaming it
+        if (streamRef.current && streamRef.current.active) {
+          stream = streamRef.current;
+        } else {
+          setCameraPermissionError(
+            'Camera access was blocked. Allow Camera in your browser site settings, then tap Live Video Input again.',
+          );
+          showToast('Camera permission denied');
+          return;
+        }
+      }
       setLiveVideoStream(stream);
       const id = ensureTargetShape();
       handleUpdateShape(
@@ -2991,14 +3063,10 @@ export default function App() {
         },
         true,
       );
-      showToast('Live video input active');
-    } catch {
-      setCameraPermissionError(
-        'Camera access was blocked. Allow Camera in your browser site settings, then tap Live Video Input again.',
-      );
-      showToast('Camera permission denied');
-    }
-  }, [ensureTargetShape, handleUpdateShape, liveVideoStream, project.shapes, showToast]);
+      showToast(`Live video (${targetFacing === 'user' ? 'Front' : 'Rear'} camera) active`);
+    },
+    [cameraFacingMode, ensureTargetShape, handleUpdateShape, liveVideoStream, openCameraStream, project.shapes, showToast],
+  );
 
   const handleTransformCommit = useCallback(
     (
@@ -3235,61 +3303,100 @@ export default function App() {
   // Mapping Background Camera
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
+      if (streamRef.current !== liveVideoStreamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
       streamRef.current = null;
     }
+    setCameraStream(null);
     if (videoRef.current) {
       cleanupVideoElement(videoRef.current);
     }
     setCameraActive(false);
   }, []);
 
-  const startCamera = useCallback(async () => {
-    setCameraError(null);
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('No camera API available on this device — use Load Photo instead.');
-      return;
-    }
-    let stream: MediaStream | null = null;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-        audio: false,
-      });
-    } catch {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false,
-        });
-      } catch {
-        setCameraError('Camera permission denied or no camera found. Use Load Photo fallback.');
+  const startCamera = useCallback(
+    async (overrideFacing?: CameraFacingMode) => {
+      const targetFacing = overrideFacing ?? project.background.cameraFacingMode ?? cameraFacingMode;
+      setCameraError(null);
+      setCameraFacingMode(targetFacing);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraError('No camera API available on this device — use Load Photo instead.');
         return;
       }
-    }
-    if (stream) {
-      streamRef.current = stream;
-      (window as any).__LUMEN_STREAM = stream;
-      setCameraActive(true);
-      handleUpdateBackground({
-        source: 'camera',
-        editorOnlyVisible: true,
-        isCameraFrozen: false,
-      });
-      const attach = () => {
-        if (videoRef.current && streamRef.current) {
-          if (videoRef.current.srcObject !== streamRef.current) {
-            videoRef.current.srcObject = streamRef.current;
-          }
-          videoRef.current.play().catch(() => {});
+      // Stop any existing background camera stream first so Android releases hardware cleanly
+      if (streamRef.current && streamRef.current !== liveVideoStream) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      let stream: MediaStream | null = null;
+      try {
+        stream = await openCameraStream(targetFacing);
+      } catch {
+        // Reuse live video input stream if Android hardware only allows one open camera
+        if (liveVideoStream && liveVideoStream.active) {
+          stream = liveVideoStream;
+        } else {
+          setCameraError('Camera permission denied or no camera found. Use Load Photo fallback.');
+          return;
         }
-      };
-      attach();
-      window.setTimeout(attach, 40);
-      window.setTimeout(attach, 150);
-      window.setTimeout(attach, 400);
-    }
-  }, [handleUpdateBackground]);
+      }
+      if (stream) {
+        streamRef.current = stream;
+        setCameraStream(stream);
+        setCameraActive(true);
+        handleUpdateBackground({
+          source: 'camera',
+          editorOnlyVisible: true,
+          isCameraFrozen: false,
+          cameraFacingMode: targetFacing,
+        });
+        showToast(`${targetFacing === 'user' ? 'Front' : 'Rear'} camera active`);
+      }
+    },
+    [cameraFacingMode, handleUpdateBackground, liveVideoStream, openCameraStream, project.background.cameraFacingMode, showToast],
+  );
+
+  const handleChangeCameraFacingMode = useCallback(
+    (nextFacing: CameraFacingMode) => {
+      setCameraFacingMode(nextFacing);
+      handleUpdateBackground({ cameraFacingMode: nextFacing });
+      if (cameraActive && liveVideoStream) {
+        // Release both then reopen cleanly on the selected lens
+        const oldBg = streamRef.current;
+        const oldLive = liveVideoStream;
+        streamRef.current = null;
+        oldBg?.getTracks().forEach((t) => t.stop());
+        if (oldLive !== oldBg) oldLive.getTracks().forEach((t) => t.stop());
+        setCameraStream(null);
+        setLiveVideoStream(null);
+        void openCameraStream(nextFacing)
+          .then((stream) => {
+            streamRef.current = stream;
+            setCameraStream(stream);
+            setLiveVideoStream(stream);
+            setCameraActive(true);
+            handleUpdateBackground({
+              source: 'camera',
+              editorOnlyVisible: true,
+              isCameraFrozen: false,
+              cameraFacingMode: nextFacing,
+            });
+            showToast(`Switched to ${nextFacing === 'user' ? 'Front' : 'Rear'} camera`);
+          })
+          .catch(() => {
+            setCameraActive(false);
+            setCameraError('Could not switch camera on this device.');
+          });
+        return;
+      }
+      if (cameraActive) {
+        void startCamera(nextFacing);
+      } else if (liveVideoStream) {
+        void handleToggleLiveVideoInput(nextFacing, true);
+      }
+    },
+    [cameraActive, handleToggleLiveVideoInput, handleUpdateBackground, liveVideoStream, openCameraStream, showToast, startCamera],
+  );
 
   const freezeCamera = useCallback(() => {
     const vid = videoRef.current;
@@ -3313,9 +3420,18 @@ export default function App() {
   }, [handleUpdateBackground]);
 
   useEffect(() => () => {
-    stopCamera();
-    liveVideoStream?.getTracks().forEach((t) => t.stop());
-  }, [liveVideoStream, stopCamera]);
+    const bgStream = streamRef.current;
+    const liveStream = liveVideoStreamRef.current;
+    streamRef.current = null;
+    liveVideoStreamRef.current = null;
+    bgStream?.getTracks().forEach((t) => t.stop());
+    if (liveStream && liveStream !== bgStream) {
+      liveStream.getTracks().forEach((t) => t.stop());
+    }
+    if (videoRef.current) {
+      cleanupVideoElement(videoRef.current);
+    }
+  }, []);
 
   useEffect(() => () => {
     for (const url of managedBlobUrlsRef.current) {
@@ -4425,6 +4541,7 @@ export default function App() {
                           isPresenting={isPresenting}
                           editKeystonePins={editKeystonePins}
                           liveVideoStream={liveVideoStream}
+                          cameraStream={cameraStream}
                           audioLevelsRef={audio.levelsRef}
                           audioSettings={audioSettings}
                           playlistSettings={playlistSettings}
@@ -4761,6 +4878,8 @@ export default function App() {
                           background={project.background}
                           cameraActive={cameraActive}
                           cameraError={cameraError}
+                          cameraFacingMode={cameraFacingMode}
+                          onChangeCameraFacingMode={handleChangeCameraFacingMode}
                           onUpdateBackground={handleUpdateBackground}
                           onStartCamera={startCamera}
                           onStopCamera={stopCamera}
@@ -4803,6 +4922,8 @@ export default function App() {
                       editKeystonePins={editKeystonePins}
                       cameraActive={cameraActive}
                       cameraError={cameraError}
+                      cameraFacingMode={cameraFacingMode}
+                      onChangeCameraFacingMode={handleChangeCameraFacingMode}
                       enableMaskMode={settings.enableMaskMode}
                       onOpenSelectVisual={() => setVisualModalOpen(true)}
                       onSelectShape={setSelectedShapeId}
@@ -4942,6 +5063,8 @@ export default function App() {
                           editKeystonePins={editKeystonePins}
                           cameraActive={cameraActive}
                           cameraError={cameraError}
+                          cameraFacingMode={cameraFacingMode}
+                          onChangeCameraFacingMode={handleChangeCameraFacingMode}
                           enableMaskMode={settings.enableMaskMode}
                           onOpenSelectVisual={() => {
                             setMobileInspectorOpen(false);
@@ -5017,6 +5140,8 @@ export default function App() {
             onOpenSketchAnimation={() => setSketchModalOpen(true)}
             onToggleLiveVideoInput={handleToggleLiveVideoInput}
             liveVideoActive={Boolean(liveVideoStream)}
+            cameraFacingMode={cameraFacingMode}
+            onChangeCameraFacingMode={handleChangeCameraFacingMode}
             audioActive={audio.active}
             onStartMic={() => {
               setAudioSettings((prev) => ({ ...prev, enabled: true }));
