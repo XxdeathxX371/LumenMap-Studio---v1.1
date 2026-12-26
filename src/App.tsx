@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { Columns2, Image as ImageIcon, Minimize2, Monitor, X } from 'lucide-react';
+import { Columns2, Image as ImageIcon, Minimize2, Monitor, SlidersHorizontal, X } from 'lucide-react';
 import {
   AudioReactiveSettings,
   BackgroundSettings,
@@ -464,6 +464,46 @@ export default function App() {
   const [isTouchLayout, setIsTouchLayout] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [inspectorSizePct, setInspectorSizePct] = useState(78);
+  const [inspectorSheetHeightVh, setInspectorSheetHeightVh] = useState(75);
+  const [isDraggingInspectorSheet, setIsDraggingInspectorSheet] = useState(false);
+  const handleInspectorSheetResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setIsDraggingInspectorSheet(true);
+    const startY = e.clientY;
+    const startHeight = inspectorSheetHeightVh;
+    let latestVh = startHeight;
+    const onMove = (ev: PointerEvent) => {
+      const deltaY = startY - ev.clientY;
+      const vhDelta = (deltaY / Math.max(window.innerHeight, 400)) * 100;
+      const nextVh = startHeight + vhDelta;
+      latestVh = nextVh;
+      setInspectorSheetHeightVh(Math.round(Math.max(18, Math.min(92, nextVh))));
+    };
+    const onUp = () => {
+      setIsDraggingInspectorSheet(false);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (latestVh < 25) {
+        setInspectorSheetHeightVh(65);
+        setMobileInspectorOpen(false);
+      } else {
+        const stops = [40, 65, 88];
+        let best = Math.round(Math.max(28, Math.min(92, latestVh)));
+        for (const s of stops) {
+          if (Math.abs(latestVh - s) <= 6) {
+            best = s;
+            break;
+          }
+        }
+        setInspectorSheetHeightVh(best);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
   const [broadcastReceivers, setBroadcastReceivers] = useState<LiveReceiverInfo[]>([]);
   const [wsReceivers, setWsReceivers] = useState<LiveReceiverInfo[]>([]);
   const [wsStatus, setWsStatus] = useState<WsRelayStatus>('disconnected');
@@ -4974,10 +5014,12 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Mobile / Drawer Inspector (with Panel Size slider + edge drag handle) */}
+                {/* Mobile / Bottom Sheet Inspector ("More" menu from bottom dock) */}
                 {!isPresenting && mobileInspectorOpen && (
                   <div
-                    className="fixed inset-0 z-[55] flex justify-end bg-black/35 touch-manipulation"
+                    className="fixed inset-0 z-[55] flex flex-col justify-end bg-black/45 touch-manipulation"
+                    role="dialog"
+                    aria-modal="true"
                     onPointerDown={(e) => {
                       (e.currentTarget as HTMLDivElement).dataset.bd = e.target === e.currentTarget ? '1' : '0';
                     }}
@@ -4990,68 +5032,48 @@ export default function App() {
                   >
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      style={
-                        {
-                          '--insp-panel-w': `${inspectorSizePct}vw`,
-                          '--insp-panel-w-sm': `${Math.round(220 + ((inspectorSizePct - 44) / 52) * 240)}px`,
-                        } as React.CSSProperties
-                      }
-                      className="relative flex h-full w-[var(--insp-panel-w)] max-w-[96vw] flex-col border-l border-white/10 bg-[#1a172a] shadow-2xl transition-[width] duration-150 ease-out sm:w-[var(--insp-panel-w-sm)]"
+                      style={{
+                        height: `${inspectorSheetHeightVh}vh`,
+                        maxHeight: 'calc(100dvh - env(safe-area-inset-top, 0px) - 12px)',
+                      }}
+                      className={`flex w-full flex-col rounded-t-3xl border-t border-white/15 bg-[#161424] text-[#F1EFFA] shadow-2xl ${
+                        isDraggingInspectorSheet ? '' : 'transition-[height] duration-150 ease-out'
+                      }`}
                     >
+                      {/* Top drag handle for swipe up / swipe down sizing (identical to Add Shape) */}
                       <div
+                        tabIndex={0}
+                        onPointerDown={handleInspectorSheetResizeStart}
                         role="separator"
-                        aria-orientation="vertical"
-                        aria-label="Drag left edge to resize Studio Inspector"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          const startX = e.clientX;
-                          const startPct = inspectorSizePct;
-                          const vw = Math.max(window.innerWidth, 320);
-                          const onMove = (ev: PointerEvent) => {
-                            const deltaPct = ((startX - ev.clientX) / vw) * 100;
-                            setInspectorSizePct(Math.max(44, Math.min(96, Math.round(startPct + deltaPct))));
-                          };
-                          const onUp = () => {
-                            window.removeEventListener('pointermove', onMove);
-                            window.removeEventListener('pointerup', onUp);
-                          };
-                          window.addEventListener('pointermove', onMove);
-                          window.addEventListener('pointerup', onUp);
-                        }}
-                        className="absolute -left-2.5 inset-y-0 z-10 flex w-5 cursor-ew-resize touch-none items-center justify-center"
+                        aria-orientation="horizontal"
+                        aria-valuemin={35}
+                        aria-valuemax={92}
+                        aria-valuenow={inspectorSheetHeightVh}
+                        aria-label="Drag up or down to resize Inspector panel"
+                        className="flex shrink-0 cursor-ns-resize touch-none justify-center pt-2.5 pb-1.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B7CF6]"
                       >
-                        <div className="h-14 w-1.5 rounded-full bg-white/25 hover:bg-[#8B7CF6]" />
+                        <div className="h-1.5 w-11 rounded-full bg-white/30 transition-colors hover:bg-[#8B7CF6]" />
                       </div>
-                      <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-3 py-2">
-                        <span className="text-xs font-semibold text-white">Studio Inspector</span>
+
+                      {/* Header */}
+                      <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-4 py-2.5">
+                        <div className="flex items-center gap-2">
+                          <SlidersHorizontal className="h-4 w-4 text-[#34D399]" />
+                          <h3 className="text-base font-semibold text-white">
+                            {selectedShape ? `${selectedShape.name} — Inspector` : 'Studio Inspector'}
+                          </h3>
+                        </div>
                         <button
                           type="button"
                           onClick={() => setMobileInspectorOpen(false)}
                           aria-label="Close inspector"
-                          className="flex h-8 w-8 items-center justify-center rounded-lg text-[#9E99B8] hover:bg-white/5 hover:text-white"
+                          className="flex h-10 w-10 items-center justify-center rounded-xl text-[#9E99B8] touch-manipulation hover:bg-white/5 hover:text-white active:bg-white/10"
                         >
-                          <X className="h-4 w-4" />
+                          <X className="h-5 w-5" />
                         </button>
                       </div>
-                      <div className="shrink-0 border-b border-white/[0.06] bg-[#161424]/70 px-3 py-2">
-                        <label className="flex items-center gap-2 text-xs">
-                          <span className="shrink-0 text-[11px] font-medium text-[#d5d0eb]">Panel Size</span>
-                          <input
-                            type="range"
-                            min={44}
-                            max={96}
-                            step={1}
-                            value={inspectorSizePct}
-                            onChange={(e) => setInspectorSizePct(Number(e.target.value))}
-                            aria-label="Studio Inspector side panel size"
-                            className="studio-slider flex-1"
-                          />
-                          <span className="w-8 text-right font-mono text-[10px] tabular-nums text-white">
-                            {inspectorSizePct}%
-                          </span>
-                        </label>
-                      </div>
-                      <div className="min-h-0 flex-1">
+
+                      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                         <InspectorPanel
                           isMobileDrawer
                           shapes={project.shapes}

@@ -20,6 +20,7 @@ import {
   Upload,
   Waves,
   Clock,
+  X,
 } from 'lucide-react';
 import {
   MappingStyle,
@@ -171,9 +172,9 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <header
-      style={{ paddingTop: 'calc(env(safe-area-inset-top, 28px) + 6px)' }}
+      style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 6px)' }}
       className={`relative z-[60] flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#161424] px-3 pb-2 transition-all sm:px-4 ${
-        settings.hideBarsOnScroll ? 'min-h-12' : 'min-h-16'
+        settings.hideBarsOnScroll ? 'min-h-11' : 'min-h-14'
       }`}
     >
       {/* Left: Hamburger Menu + Folder */}

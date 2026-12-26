@@ -5,6 +5,7 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronUp,
   ChevronRight,
   Copy,
   Eye,
@@ -232,6 +233,11 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
   const [folderPickerShapeId, setFolderPickerShapeId] = useState<string | null>(null);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [pickMode, setPickMode] = useState(false);
+  const [editorCollapsed, setEditorCollapsed] = useState(false);
+  const [topToolsHidden, setTopToolsHidden] = useState(false);
+  useEffect(() => {
+    setEditorCollapsed(false);
+  }, [selectedShapeId]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmBulkAction, setConfirmBulkAction] = useState<{
     kind: 'delete' | 'duplicate';
@@ -255,6 +261,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
     return () => window.removeEventListener('pointerdown', onOutside, true);
   }, [layersMenuOpen]);
   const didRecordDragRef = useRef(false);
+  const shapePointerDownPosRef = useRef<{ x: number; y: number } | null>(null);
   const sliderArmedRef = useRef(true);
   const viewZoomRef = useRef(viewZoom);
   viewZoomRef.current = viewZoom;
@@ -792,6 +799,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
     }
     setSelectedIds([]);
     onSelectShape(id);
+    setEditorCollapsed(false);
   };
 
   // Reset contextual vertex selection when shape changes
@@ -1732,7 +1740,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
       )}
 
       {/* Top-left Collapsible Folder Layer Menu (aligned on top-3 row with Undo/Redo/Search even in Split Preview) */}
-      {shapes.length > 0 && settings.miniMapThumbnails !== false && (
+      {!topToolsHidden && shapes.length > 0 && settings.miniMapThumbnails !== false && (
         <div
           ref={layersMenuRef}
           onPointerDown={(e) => e.stopPropagation()}
@@ -2554,12 +2562,25 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
                     const rect = containerRef.current?.getBoundingClientRect();
                     if (!rect) return;
                     const worldStart = screenToWorldZ0(e.clientX - rect.left, e.clientY - rect.top, camera, rect.width, rect.height);
+                    shapePointerDownPosRef.current = { x: e.clientX, y: e.clientY };
                     didRecordDragRef.current = false;
                     dragRef.current = {
                       kind: 'move',
                       startWorld: { x: worldStart.x, y: worldStart.y },
                       basePos: { x: selectedShape.position.x, y: selectedShape.position.y },
                     };
+                  }}
+                  onPointerUp={(e) => {
+                    if (shapePointerDownPosRef.current) {
+                      const dist = Math.hypot(
+                        e.clientX - shapePointerDownPosRef.current.x,
+                        e.clientY - shapePointerDownPosRef.current.y,
+                      );
+                      shapePointerDownPosRef.current = null;
+                      if (!didRecordDragRef.current && dist < 8) {
+                        setEditorCollapsed((prev) => !prev);
+                      }
+                    }
                   }}
                 />
               );
@@ -2578,12 +2599,25 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
                   const rect = containerRef.current?.getBoundingClientRect();
                   if (!rect) return;
                   const worldStart = screenToWorldZ0(e.clientX - rect.left, e.clientY - rect.top, camera, rect.width, rect.height);
+                  shapePointerDownPosRef.current = { x: e.clientX, y: e.clientY };
                   didRecordDragRef.current = false;
                   dragRef.current = {
                     kind: 'move',
                     startWorld: { x: worldStart.x, y: worldStart.y },
                     basePos: { x: selectedShape.position.x, y: selectedShape.position.y },
                   };
+                }}
+                onPointerUp={(e) => {
+                  if (shapePointerDownPosRef.current) {
+                    const dist = Math.hypot(
+                      e.clientX - shapePointerDownPosRef.current.x,
+                      e.clientY - shapePointerDownPosRef.current.y,
+                    );
+                    shapePointerDownPosRef.current = null;
+                    if (!didRecordDragRef.current && dist < 8) {
+                      setEditorCollapsed((prev) => !prev);
+                    }
+                  }
                 }}
               />
             )}
@@ -2851,12 +2885,25 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
                 const rect = containerRef.current?.getBoundingClientRect();
                 if (!rect) return;
                 const worldStart = screenToWorldZ0(e.clientX - rect.left, e.clientY - rect.top, camera, rect.width, rect.height);
+                shapePointerDownPosRef.current = { x: e.clientX, y: e.clientY };
                 didRecordDragRef.current = false;
                 dragRef.current = {
                   kind: 'move',
                   startWorld: { x: worldStart.x, y: worldStart.y },
                   basePos: { x: selectedShape.position.x, y: selectedShape.position.y },
                 };
+              }}
+              onPointerUp={(e) => {
+                if (shapePointerDownPosRef.current) {
+                  const dist = Math.hypot(
+                    e.clientX - shapePointerDownPosRef.current.x,
+                    e.clientY - shapePointerDownPosRef.current.y,
+                  );
+                  shapePointerDownPosRef.current = null;
+                  if (!didRecordDragRef.current && dist < 8) {
+                    setEditorCollapsed((prev) => !prev);
+                  }
+                }
               }}
               style={{ left: moveBtnPos.x, top: moveBtnPos.y, transform: 'translate(-50%, -50%)' }}
               className={`pointer-events-auto absolute z-30 flex h-11 w-11 cursor-move touch-none items-center justify-center rounded-full border shadow-xl transition-transform hover:scale-105 active:scale-95 ${
@@ -2930,136 +2977,164 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
     </div>
 
       {/* Top-right floating Undo / Redo / Checkerboard pill + Magnifying Glass zoom toggle (aligned horizontally with Layers in Split Preview) */}
-      <div
-        onPointerDown={(e) => e.stopPropagation()}
-        style={size.top > 0 ? { top: `${size.top + 12}px` } : undefined}
-        className="pointer-events-auto absolute right-3 top-3 z-40 flex flex-col items-end gap-2"
-      >
-        <div className="flex items-center gap-1.5 sm:gap-2">
-          <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#242136]/92 p-1 shadow-xl backdrop-blur-sm sm:gap-1">
+      {!topToolsHidden ? (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={size.top > 0 ? { top: `${size.top + 12}px` } : undefined}
+          className="pointer-events-auto absolute right-3 top-3 z-40 flex flex-col items-end gap-2"
+        >
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-0.5 rounded-full border border-white/10 bg-[#242136]/92 p-1 shadow-xl backdrop-blur-sm sm:gap-1">
+              <button
+                type="button"
+                onClick={onUndo}
+                disabled={!canUndo}
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 disabled:opacity-30 sm:h-9 sm:w-9"
+              >
+                <Undo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onRedo}
+                disabled={!canRedo}
+                title="Redo (Ctrl+Y)"
+                aria-label="Redo"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 disabled:opacity-30 sm:h-9 sm:w-9"
+              >
+                <Redo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              </button>
+              <div className="mx-0.5 h-4 w-px bg-white/10 sm:h-5" />
+              <button
+                type="button"
+                onClick={onToggleMapChecker}
+                title={showMapChecker ? 'Showing checkerboard preview (tap for live visuals)' : 'Show alignment checkerboard'}
+                aria-label="Toggle checkerboard preview"
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors sm:h-9 sm:w-9 ${
+                  showMapChecker
+                    ? 'bg-[#8B7CF6] text-white'
+                    : 'text-[#9E99B8] hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <Grid className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              title="Undo (Ctrl+Z)"
-              aria-label="Undo"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 disabled:opacity-30 sm:h-9 sm:w-9"
-            >
-              <Undo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!canRedo}
-              title="Redo (Ctrl+Y)"
-              aria-label="Redo"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-white transition-colors hover:bg-white/10 disabled:opacity-30 sm:h-9 sm:w-9"
-            >
-              <Redo2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </button>
-            <div className="mx-0.5 h-4 w-px bg-white/10 sm:h-5" />
-            <button
-              type="button"
-              onClick={onToggleMapChecker}
-              title={showMapChecker ? 'Showing checkerboard preview (tap for live visuals)' : 'Show alignment checkerboard'}
-              aria-label="Toggle checkerboard preview"
-              className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors sm:h-9 sm:w-9 ${
-                showMapChecker
-                  ? 'bg-[#8B7CF6] text-white'
-                  : 'text-[#9E99B8] hover:bg-white/10 hover:text-white'
+              onClick={() => setZoomMenuOpen((v) => !v)}
+              title={`Zoom canvas (${Math.round(viewZoom.zoom * 100)}%)`}
+              aria-label="Zoom canvas"
+              className={`relative flex h-10 w-10 items-center justify-center rounded-full border shadow-xl backdrop-blur-sm transition-colors sm:h-11 sm:w-11 ${
+                zoomMenuOpen || isZoomModified
+                  ? 'border-[#8B7CF6]/80 bg-[#2c2842]/95 text-white'
+                  : 'border-white/10 bg-[#242136]/92 text-white hover:bg-[#2c2842]'
               }`}
             >
-              <Grid className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setZoomMenuOpen((v) => !v)}
-            title={`Zoom canvas (${Math.round(viewZoom.zoom * 100)}%)`}
-            aria-label="Zoom canvas"
-            className={`relative flex h-10 w-10 items-center justify-center rounded-full border shadow-xl backdrop-blur-sm transition-colors sm:h-11 sm:w-11 ${
-              zoomMenuOpen || isZoomModified
-                ? 'border-[#8B7CF6]/80 bg-[#2c2842]/95 text-white'
-                : 'border-white/10 bg-[#242136]/92 text-white hover:bg-[#2c2842]'
-            }`}
-          >
-            <Search className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
-            {isZoomModified && (
-              <span className="absolute -bottom-1.5 rounded-full bg-[#8B7CF6] px-1.5 text-[9px] font-bold leading-tight text-white shadow">
-                {Math.round(viewZoom.zoom * 100)}%
-              </span>
-            )}
-          </button>
-        </div>
-
-        {zoomMenuOpen && (
-          <div className="flex items-center gap-1.5 rounded-2xl border border-white/10 bg-[#1e1b2e]/95 px-2.5 py-2 shadow-2xl backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => adjustZoom(-0.2)}
-              disabled={viewZoom.zoom <= 0.36}
-              title="Zoom out"
-              aria-label="Zoom out"
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] text-white transition-colors hover:bg-white/15 disabled:opacity-35"
-            >
-              <ZoomOut className="h-4 w-4" />
+              <Search className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+              {isZoomModified && (
+                <span className="absolute -bottom-1.5 rounded-full bg-[#8B7CF6] px-1.5 text-[9px] font-bold leading-tight text-white shadow">
+                  {Math.round(viewZoom.zoom * 100)}%
+                </span>
+              )}
             </button>
 
-            <input
-              type="range"
-              min={35}
-              max={300}
-              step={5}
-              value={Math.round(viewZoom.zoom * 100)}
-              onChange={(e) => setZoomLevel(Number(e.target.value) / 100)}
-              aria-label="Canvas zoom percentage"
-              className="w-24 accent-[#8B7CF6] sm:w-32"
-            />
-
-            <button
-              type="button"
-              onClick={() => adjustZoom(0.2)}
-              disabled={viewZoom.zoom >= 2.99}
-              title="Zoom in"
-              aria-label="Zoom in"
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] text-white transition-colors hover:bg-white/15 disabled:opacity-35"
-            >
-              <ZoomIn className="h-4 w-4" />
-            </button>
-
-            <div className="mx-0.5 h-5 w-px bg-white/10" />
-
-            <button
-              type="button"
-              onClick={() => setPanMode((v) => !v)}
-              title={panMode ? 'Pan mode active (drag canvas to move)' : 'Drag canvas to pan'}
-              aria-label="Toggle canvas pan mode"
-              className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
-                panMode
-                  ? 'bg-[#8B7CF6] text-white'
-                  : 'bg-white/[0.06] text-[#9E99B8] hover:bg-white/15 hover:text-white'
-              }`}
-            >
-              <Hand className="h-4 w-4" />
-            </button>
-
+            {/* Quick Hide Button for Top Toolbar */}
             <button
               type="button"
               onClick={() => {
-                animateZoomTo({ zoom: 1, pan: { x: 0, y: 0 } });
-                setPanMode(false);
+                setTopToolsHidden(true);
+                setZoomMenuOpen(false);
               }}
-              title="Reset zoom to 100%"
-              aria-label="Reset zoom"
-              className="flex h-8 items-center gap-1 rounded-xl bg-white/[0.06] px-2 text-[11px] font-semibold text-[#d5d0eb] transition-colors hover:bg-white/15 hover:text-white"
+              title="Hide top tools (clear canvas view)"
+              aria-label="Hide top toolbar"
+              className="flex h-10 w-9 items-center justify-center rounded-full border border-white/10 bg-[#242136]/92 text-[#9E99B8] shadow-xl backdrop-blur-sm transition-colors hover:bg-white/10 hover:text-white active:bg-white/20 sm:h-11 sm:w-10"
             >
-              <RotateCcw className="h-3 w-3" />
-              <span>{Math.round(viewZoom.zoom * 100)}%</span>
+              <ChevronUp className="h-4 w-4" />
             </button>
           </div>
-        )}
-      </div>
+
+          {zoomMenuOpen && (
+            <div className="flex items-center gap-1.5 rounded-2xl border border-white/10 bg-[#1e1b2e]/95 px-2.5 py-2 shadow-2xl backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => adjustZoom(-0.2)}
+                disabled={viewZoom.zoom <= 0.36}
+                title="Zoom out"
+                aria-label="Zoom out"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] text-white transition-colors hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomOut className="h-4 w-4" />
+              </button>
+
+              <input
+                type="range"
+                min={35}
+                max={300}
+                step={5}
+                value={Math.round(viewZoom.zoom * 100)}
+                onChange={(e) => setZoomLevel(Number(e.target.value) / 100)}
+                aria-label="Canvas zoom percentage"
+                className="w-24 accent-[#8B7CF6] sm:w-32"
+              />
+
+              <button
+                type="button"
+                onClick={() => adjustZoom(0.2)}
+                disabled={viewZoom.zoom >= 2.99}
+                title="Zoom in"
+                aria-label="Zoom in"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] text-white transition-colors hover:bg-white/15 disabled:opacity-35"
+              >
+                <ZoomIn className="h-4 w-4" />
+              </button>
+
+              <div className="mx-0.5 h-5 w-px bg-white/10" />
+
+              <button
+                type="button"
+                onClick={() => setPanMode((v) => !v)}
+                title={panMode ? 'Pan mode active (drag canvas to move)' : 'Drag canvas to pan'}
+                aria-label="Toggle canvas pan mode"
+                className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
+                  panMode
+                    ? 'bg-[#8B7CF6] text-white'
+                    : 'bg-white/[0.06] text-[#9E99B8] hover:bg-white/15 hover:text-white'
+                }`}
+              >
+                <Hand className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  animateZoomTo({ zoom: 1, pan: { x: 0, y: 0 } });
+                  setPanMode(false);
+                }}
+                title="Reset zoom to 100%"
+                aria-label="Reset zoom"
+                className="flex h-8 items-center gap-1 rounded-xl bg-white/[0.06] px-2 text-[11px] font-semibold text-[#d5d0eb] transition-colors hover:bg-white/15 hover:text-white"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{Math.round(viewZoom.zoom * 100)}%</span>
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setTopToolsHidden(false)}
+          style={size.top > 0 ? { top: `${size.top + 12}px` } : undefined}
+          title="Show top tools (Layers, Undo, Redo, Zoom)"
+          aria-label="Show top toolbar"
+          className="pointer-events-auto absolute right-3 top-3 z-40 flex h-9 items-center gap-1.5 rounded-full border border-white/15 bg-[#242136]/90 px-3 text-xs font-semibold text-white shadow-xl backdrop-blur-sm hover:bg-[#2c2842] active:scale-95 transition-all"
+        >
+          <ChevronDown className="h-3.5 w-3.5 text-[#8B7CF6]" />
+          <span>Tools</span>
+        </button>
+      )}
 
       {/* Bottom Dock: fixed full-width at the bottom of the full stage viewport even in Split Preview */}
       {!hideBottomDock && autoHideDock && !dockRevealed && (
@@ -3097,7 +3172,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
         className="pointer-events-none absolute inset-x-0 bottom-0 z-[38] flex max-w-full flex-col"
       >
         {/* Sub-Panel: Round Corners */}
-        {!isMultiSelected && selectedShape && activeTool === 'round' && (
+        {!editorCollapsed && !isMultiSelected && selectedShape && activeTool === 'round' && (
           <div className="pointer-events-auto mx-3 mb-2 flex items-center gap-3 rounded-2xl border border-white/10 bg-[#1e1b2e]/95 px-4 py-3 shadow-2xl backdrop-blur-sm">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#8B7CF6]/20 text-[#8B7CF6]">
               <div className="grid h-5 w-5 grid-cols-2 gap-0.5">
@@ -3130,7 +3205,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
         )}
 
         {/* Sub-Panel: Bend Curvature + Reset Edge Curves */}
-        {!isMultiSelected && selectedShape && activeTool === 'bend' && (
+        {!editorCollapsed && !isMultiSelected && selectedShape && activeTool === 'bend' && (
           <div className="pointer-events-auto mx-3 mb-2 flex items-center gap-3 rounded-2xl border border-white/10 bg-[#1e1b2e]/95 px-4 py-3 shadow-2xl backdrop-blur-sm">
             <span className="text-xs font-semibold text-[#d5d0eb]">Bend</span>
             <input
@@ -3169,7 +3244,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
         )}
 
         {/* Sub-Panel: Flip & Rotate Quick Actions */}
-        {!isMultiSelected && selectedShape && activeTool === 'flip' && (
+        {!editorCollapsed && !isMultiSelected && selectedShape && activeTool === 'flip' && (
           <div className="pointer-events-auto mx-3 mb-2 grid grid-cols-4 gap-1.5 rounded-2xl border border-white/10 bg-[#1e1b2e]/95 p-1.5 shadow-2xl backdrop-blur-sm">
             <button
               type="button"
@@ -3376,7 +3451,7 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
               Done
             </button>
           </div>
-        ) : selectedShape && (
+        ) : selectedShape && !editorCollapsed ? (
           <div
             style={{
               marginLeft: 'var(--lumen-editor-bar-margin, 12px)',
@@ -3384,6 +3459,17 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
             }}
             className="pointer-events-auto mb-2 flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-white/[0.08] bg-[#14111d]/92 px-2 py-1.5 shadow-xl backdrop-blur-md"
           >
+            <button
+              type="button"
+              onClick={() => setEditorCollapsed(true)}
+              aria-label="Hide editor bar"
+              title="Hide editor bar"
+              className="flex min-w-[46px] shrink-0 flex-col items-center gap-1 rounded-xl px-2 py-1.5 text-[10px] font-medium text-[#9E99B8] hover:bg-white/[0.06] hover:text-white"
+            >
+              <ChevronDown className="h-4 w-4" />
+              Hide
+            </button>
+            <div className="mx-0.5 h-6 w-px bg-white/10" />
             <button
               type="button"
               onClick={() => onDuplicateShape(selectedShape.id)}
@@ -3470,7 +3556,18 @@ export const CanvasMappingOverlay: React.FC<CanvasMappingOverlayProps> = ({
               More
             </button>
           </div>
-        )}
+        ) : selectedShape && editorCollapsed ? (
+          <div className="pointer-events-auto mb-1.5 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setEditorCollapsed(false)}
+              className="flex items-center gap-1.5 rounded-full border border-white/15 bg-[#14111d]/90 px-3.5 py-1 text-[11px] font-semibold text-[#c4b5fd] shadow-lg backdrop-blur-md hover:bg-[#242136] hover:text-white active:scale-95 transition-all"
+            >
+              <ChevronUp className="h-3.5 w-3.5 text-[#8B7CF6]" />
+              <span>{selectedShape.name} Tools</span>
+            </button>
+          </div>
+        ) : null}
 
         {/* Floating Rounded Bottom Editor Dock */}
         {(() => {
